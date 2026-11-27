@@ -1,83 +1,226 @@
-## This fork: macOS ADI on Render (since November 2026)
+# anisette-v3-server (macOS ADI edition)
 
-Apple's GrandSlam now rejects provisioning data made with the Android
-Apple Music ADI libraries that anisette-v3-server uses
-(`finishMachineProvisioning` answers `-29003 "possible environment
-mismatch"`, for every library version back to 2021), and it rejects
-sign-ins whose client info says `macOS;`.
+An Anisette server for sideloading (SideStore, AltServer, GetMoreRam and other
+clients) that **still works after Apple's November 2026 changes**. It runs Apple's
+**macOS** ADI under emulation behind a small compatibility proxy, and its responses
+match [ani.jkcoxson.com](https://ani.jkcoxson.com) field for field.
 
-So this branch (`claude/macos-adi-backend`) does not build the D server.
-The `Dockerfile` instead runs:
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/iamgasgass/anisette-v3-server)
 
-* [anisette-server-rs](https://github.com/fdkevin0/anisette-server-rs) with
-  its **macOS** backend (Apple's macOS 26.7.1 `adid`, bundled and SHA-256
-  verified in the image, run under emulation) on `127.0.0.1:7000`;
-* `proxy/proxy.py` on `$PORT` (6969), which advertises the
-  `<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>`
-  identity (user agent `akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0`), adds
-  the `X-Apple-I-MD-RINFO` field that standard V3 clients (SideStore,
-  AltServer) do not send, and passes everything else through.
+**Public instance:** `https://iamgasgass-anisette.onrender.com`
 
-Endpoints: `GET /` (V1), `GET /v3/client_info`, WebSocket
-`/v3/provisioning_session`, `POST /v3/get_headers`.
+---
 
-Responses match ani.jkcoxson.com field for field (V1 `X-Apple-I-MD-RINFO`
-33883392 and time zone GMT, V3 `get_headers` RINFO 17106176,
-`Content-Type: application/json`), except the machine-specific values
-(`X-Apple-I-MD`, `-M`, `-LU`, `X-Mme-Device-Id`).
+## Contents
 
-Environment variables (all optional):
+- [Why this fork exists](#why-this-fork-exists)
+- [How it works](#how-it-works)
+- [Using it](#using-it)
+- [API](#api)
+- [Compatibility with ani.jkcoxson.com](#compatibility-with-anijkcoxsoncom)
+- [Deploy your own](#deploy-your-own)
+- [Configuration](#configuration)
+- [Free plan limits](#free-plan-limits)
+- [Troubleshooting](#troubleshooting)
+- [Repository layout](#repository-layout)
+- [Credits](#credits)
 
-| Variable | Default | Meaning |
+## Why this fork exists
+
+The original [anisette-v3-server](https://github.com/Dadoum/anisette-v3-server)
+generates Anisette data with the **Android** Apple Music ADI libraries. Since
+November 2026 Apple's GrandSlam service rejects that data:
+
+| Symptom | Cause |
+|---|---|
+| `finishMachineProvisioning` answers `-29003 "This action could not be completed due to possible environment mismatch."` | Provisioning data produced by the Android ADI libraries is refused. Every Apple Music library version from December 2023 to January 2026 was tested from the server itself and all failed, while the same requests through Mac-based servers succeeded. |
+| Sign-in fails when `X-MMe-Client-Info` contains `macOS;` | GrandSlam only accepts the older `Mac OS X;` form ([SideStore#1745](https://github.com/SideStore/SideStore/issues/1745)). |
+| `GET /` returns `500` | The server never manages to provision its own V1 machine. |
+
+Self-hosting the original image cannot fix this. Only servers that emulate the
+**macOS** ADI keep working, so this fork switches to one.
+
+## How it works
+
+```mermaid
+flowchart LR
+    C["Client<br/>SideStore · AltServer · GetMoreRam"] -- "HTTPS / WebSocket" --> P["proxy/proxy.py<br/>public port 6969"]
+    P -- "127.0.0.1:7000" --> R["anisette-server-rs --backend macos<br/>Apple adid (macOS 26.7.1) under Unicorn"]
+    C -- "start / finish provisioning" --> A[("Apple GrandSlam<br/>gsa.apple.com")]
+    R -- "V1 machine provisioning" --> A
+```
+
+The container runs two processes, started by `proxy/start.sh`:
+
+1. **[anisette-server-rs](https://github.com/fdkevin0/anisette-server-rs)** with its
+   macOS backend, on `127.0.0.1:7000`. Its Docker image bundles Apple's `adid`
+   binary (macOS 26.7.1, build 25G241), verified with SHA-256 when the image is
+   built. It is supervised and restarted whenever it exits.
+2. **`proxy/proxy.py`** (Python, aiohttp) on the public port. It:
+   - advertises the `Mac OS X` identity GrandSlam accepts for sign-in;
+   - adds `X-Apple-I-MD-RINFO` to the V3 finish-provisioning message, because the
+     macOS backend requires it and standard V3 clients never send it;
+   - returns the same RINFO, time zone and content type as ani.jkcoxson.com;
+   - runs emulator-bound requests one at a time (see [Free plan limits](#free-plan-limits));
+   - pings its own public URL every 10 minutes on Render so the free instance
+     does not go to sleep;
+   - passes every other request through unchanged.
+
+The proxy starts only after the ADI server is listening. That keeps startup
+provisioning from competing for CPU.
+
+## Using it
+
+Set the Anisette server URL in your client to:
+
+```
+https://iamgasgass-anisette.onrender.com
+```
+
+- **SideStore / GetMoreRam / other V3 clients:** leave *Customize Client Info*
+  and *Customize User-Agent* **off** so the client uses the identity the server
+  provides. If you switch from another server, sign out, reset the Anisette data
+  (`adi.pb`) if the client offers it, and sign in again.
+- **V1 clients (AltServer-Linux and similar):** use the same URL. `GET /` returns
+  a complete header set.
+
+## API
+
+| Method | Path | Description |
 |---|---|---|
-| `PORT` | 6969 | public port |
-| `ANISETTE_CLIENT_INFO` / `ANISETTE_USER_AGENT` | Mac OS X 10.12.6 identity | advertised identity |
-| `ANISETTE_V1_RINFO` / `ANISETTE_V1_TIMEZONE` | 33883392 / GMT | V1 overrides (empty = upstream value) |
-| `ANISETTE_HEADERS_RINFO` | 17106176 | RINFO in `/v3/get_headers` (empty = upstream value) |
-| `ANISETTE_RINFO` | 67437824 | RINFO injected into V3 provisioning if not learned from upstream |
-| `KEEPALIVE` / `KEEPALIVE_SECONDS` | 1 / 600 | ping `RENDER_EXTERNAL_URL` so the free instance does not sleep |
-| `SELFTEST` | 0 | 1 = full V3 provisioning test against Apple at startup |
+| `GET` | `/` | V1: complete Anisette header set for the server's own provisioned machine |
+| `GET`, `HEAD` | `/v3/client_info` | `client_info` and `user_agent` the client must use with Apple |
+| `GET` (WebSocket) | `/v3/provisioning_session` | V3 provisioning: `GiveIdentifier` → `identifier` → `GiveStartProvisioningData` → `spim` → `GiveEndProvisioningData` (`cpim`) → `ptm` + `tk` → `ProvisioningSuccess` (`adi_pb`) |
+| `POST` | `/v3/get_headers` | V3: `{"identifier", "adi_pb"}` → `X-Apple-I-MD`, `X-Apple-I-MD-M`, `X-Apple-I-MD-RINFO` |
 
-Emulated ADI calls have a fixed 5 s budget and the free instance has ~0.1
-CPU, so the proxy runs emulator work (V1, `get_headers`, provisioning
-steps) one request at a time.
+Example:
 
-# anisette-v3-server
-
-A supposedly lighter alternative to [omnisette-server](https://github.com/SideStore/omnisette-server)
-
-Like `omnisette-server`, it supports both currently supported SideStore's protocols (anisette-v1 and 
-anisette-v3) but it can also be used with AltServer-Linux.
-
-## Run using Docker
-
-```bash
-docker run -d --restart always --name anisette-v3 -p 6969:6969 --volume anisette-v3_data:/home/Alcoholic/.config/anisette-v3/lib/ dadoum/anisette-v3-server
+```console
+$ curl -s https://iamgasgass-anisette.onrender.com/v3/client_info
+{"client_info":"<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>","user_agent":"akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"}
 ```
 
-## Compile using dub
+## Compatibility with ani.jkcoxson.com
+
+Responses were compared field by field against ani.jkcoxson.com:
+
+| Field | Value | Same as ani.jkcoxson.com |
+|---|---|---|
+| `X-MMe-Client-Info` / `client_info` | `<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>` | ✅ |
+| `user_agent` | `akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0` | ✅ |
+| `X-Apple-I-MD-RINFO` on `GET /` | `33883392` | ✅ |
+| `X-Apple-I-MD-RINFO` on `/v3/get_headers` | `17106176` | ✅ |
+| `X-Apple-I-TimeZone`, `X-Apple-Locale`, `X-Apple-I-SRL-NO` | `GMT`, `en_US`, `0` | ✅ |
+| `Content-Type`, JSON key order | `application/json`, alphabetical | ✅ |
+| `X-Apple-I-Client-Time`, `X-Apple-I-MD` | current time, one-time password | always differ |
+| `X-Apple-I-MD-M`, `X-Apple-I-MD-LU`, `X-Mme-Device-Id` | this server's machine | differ by design |
+
+The last row identifies the machine registered with Apple. Rewriting those values
+would break Apple's consistency checks, so they are left as the ADI server
+generates them.
+
+## Deploy your own
+
+### Render (free)
+
+1. Fork this repository.
+2. Click **Deploy to Render** at the top of this page, or create a *Web Service*
+   from your fork with runtime **Docker** and plan **Free**. `render.yaml`
+   describes the service.
+3. Set the environment variable `PORT=6969`. The blueprint already does this.
+4. Wait for the first deploy, then open `https://<your-service>.onrender.com/v3/client_info`.
+
+Every push to `main` deploys automatically.
+
+### Docker (any Linux host)
 
 ```bash
-apt update && apt install --no-install-recommends -y ca-certificates ldc git clang dub libz-dev libssl-dev
-git clone https://github.com/Dadoum/anisette-v3-server.git; cd anisette-v3-server
-DC=ldc2 dub build -c "static" --build-mode allAtOnce -b release --compiler=ldc2
-stat anisette-v3-server
+docker build -t anisette-macos .
+docker run -d --restart unless-stopped --name anisette -p 6969:6969 anisette-macos
+curl -s http://localhost:6969/
 ```
 
-## Build the Docker image locally
+The image is built on `ghcr.io/fdkevin0/anisette-server-rs`, which is published
+for `linux/amd64` and `linux/arm64`. Put a TLS reverse proxy in front of it for
+public use.
 
-The GitHub Actions workflow publishes `dadoum/anisette-v3-server` for `linux/386`, `linux/amd64`, and `linux/arm64/v8` only. `linux/arm/v7` is not built by Actions because LDC builds under QEMU are unreliable for that target.
+## Configuration
 
-If you need an ARMv7 image, build it locally on a native ARMv7 system or other environment that can produce a compatible binary:
+Every setting is optional and is read from environment variables.
 
-```bash
-docker buildx build --platform linux/arm/v7 -t dadoum/anisette-v3-server:armv7 .
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `6969` | Public port of the proxy |
+| `ANISETTE_CLIENT_INFO` | `<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>` | Advertised client identity |
+| `ANISETTE_USER_AGENT` | `akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0` | Advertised user agent |
+| `ANISETTE_V1_RINFO` | `33883392` | RINFO on `GET /` (empty = value from the ADI server) |
+| `ANISETTE_V1_TIMEZONE` | `GMT` | Time zone on `GET /` (empty = value from the ADI server) |
+| `ANISETTE_HEADERS_RINFO` | `17106176` | RINFO on `/v3/get_headers` (empty = value from the ADI server) |
+| `ANISETTE_RINFO` | `67437824` | Fallback RINFO injected into V3 provisioning. The proxy normally learns the real value from the ADI server. |
+| `ANISETTE_UPSTREAM` | `http://127.0.0.1:7000` | Address of the ADI server |
+| `KEEPALIVE` | `1` | `1` = ping `RENDER_EXTERNAL_URL` so the free instance stays awake; `0` = off |
+| `KEEPALIVE_SECONDS` | `600` | Keep-alive interval |
+| `SELFTEST` | `0` | `1` = run a full V3 provisioning test against Apple 30 s after startup and log it with the prefix `SELFTEST` |
+
+> [!WARNING]
+> Values that do not match what GrandSlam expects break sign-in. For example, the
+> client info `<MacBookPro16,2> <Mac OS X;26.7.1;25G241> …` failed sign-in with
+> `-22410`, and a different RINFO in `get_headers` made Developer Services fail. Change these values only to
+> follow a known Apple-side change.
+
+## Free plan limits
+
+- **CPU:** the free instance has about 0.1 CPU, and the emulator gives each
+  native ADI call a fixed 5-second budget. A provisioning step takes roughly
+  4 to 5 seconds, so the proxy runs emulator-bound work one request at a time.
+  Under heavy concurrent load clients may wait a few seconds.
+- **Sleep:** Render suspends free services after 15 minutes without traffic.
+  The built-in keep-alive prevents that. A single always-on service fits in
+  Render's 750 free instance hours per month.
+- **No persistent disk:** after a restart or deploy, the server provisions a new
+  machine, so `X-Mme-Device-Id`, `X-Apple-I-MD-M` and `X-Apple-I-MD-LU` change.
+  Clients that use V3 keep their own `adi.pb` and are not affected.
+
+## Troubleshooting
+
+| Message | Meaning and fix |
+|---|---|
+| `503 {"result":"Error","message":"anisette backend is starting…"}` | The ADI server is still starting or provisioning. Retry after a few seconds. |
+| `EndProvisioningError … end provisioning failed` | An emulator call ran out of its 5-second budget. Retry. Concurrent requests are serialized to make this rare. |
+| `-22410 This action could not be completed` at sign-in | The client is using a client info GrandSlam refuses. Turn off client info and user agent overrides in the client and sign in again. |
+| `Bad server response` / `unexpected response format` from Developer Services | Headers that don't match the expected identity or RINFO. Use the defaults above, sign out, and sign in again. |
+| `-29003 possible environment mismatch` | The client is talking to an Android-based Anisette server. Point it at this server. |
+
+The logs (on Render: *Logs*) show every V3 session with the field names
+exchanged, never the data, and every `get_headers` result:
+
+```
+[v3 6c38fc1c] client -> {"spim": "<464 chars>"}
+[v3 6c38fc1c] server -> {"cpim": "<368 chars>", "result": "GiveEndProvisioningData"}
+[http] get_headers OK (RINFO 17106176)
 ```
 
-## Ansible
+## Repository layout
 
-If you want to quickly setup anisette-v3 with ansible, just use the setup-anisette-v3-ansible.yaml playbook.
-Setup your inventory and choose your desired host in the playbook. Tweak your parameters/ansible.cfg for the remote_user you use. Requires root.
-```bash
-ansible-playbook -i inventory setup-anisette-v3-ansible.yaml -k
-```
+| Path | Purpose |
+|---|---|
+| `Dockerfile` | Image based on `ghcr.io/fdkevin0/anisette-server-rs`, with Python and the proxy added |
+| `render.yaml` | Render blueprint for the free web service |
+| `proxy/proxy.py` | Compatibility proxy |
+| `proxy/start.sh` | Starts the ADI server, waits for it, then starts the proxy and the optional self-test |
+| `proxy/selftest.py` | End-to-end V3 provisioning test against Apple |
+| `proxy/apple-root-ca.pem` | Apple Root CA, SHA-256 `B0:B1:73:0E:…:10:01:F0:24`. Used only by the self-test to verify `gsa.apple.com`. |
+| `source/`, `dub.json`, `dub.selections.json`, `setup-anisette-v3-ansible.yaml` | The original D server and its Ansible playbook, kept for reference. They are no longer built because their Android ADI data is refused by Apple. |
+
+## Credits
+
+- [Dadoum/anisette-v3-server](https://github.com/Dadoum/anisette-v3-server) and
+  [Dadoum/Provision](https://github.com/Dadoum/Provision): the original server
+  and the Anisette V3 protocol work this fork started from.
+- [fdkevin0/anisette-server-rs](https://github.com/fdkevin0/anisette-server-rs):
+  the macOS ADI emulation this fork runs.
+- [ani.jkcoxson.com](https://ani.jkcoxson.com): the reference implementation for
+  response compatibility.
+
+This project is not affiliated with Apple. Apple binaries are not stored in this
+repository. They come from the upstream `anisette-server-rs` image.

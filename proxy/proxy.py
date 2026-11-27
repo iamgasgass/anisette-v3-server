@@ -10,6 +10,7 @@
 import asyncio
 import json
 import os
+import uuid
 
 import aiohttp
 from aiohttp import WSMsgType, web
@@ -66,7 +67,27 @@ async def client_info(request):
     return reply({"client_info": CLIENT_INFO, "user_agent": USER_AGENT})
 
 
+def describe(text):
+    """Log-safe summary of a provisioning message: keys, short values, sizes of blobs."""
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return f"<non-json {len(text)} chars>"
+    if not isinstance(payload, dict):
+        return f"<json {type(payload).__name__}>"
+    out = {}
+    for k, v in payload.items():
+        if isinstance(v, str) and len(v) > 40:
+            out[k] = f"<{len(v)} chars>"
+        else:
+            out[k] = v
+    return json.dumps(out)
+
+
 async def provisioning_session(request):
+    sid = uuid.uuid4().hex[:8]
+    print(f"[v3 {sid}] session from {request.headers.get('X-Forwarded-For', request.remote)} "
+          f"UA={request.headers.get('User-Agent', '')!r}", flush=True)
     client = web.WebSocketResponse(max_msg_size=8 << 20)
     await client.prepare(request)
     url = UPSTREAM.replace("http", "ws", 1) + "/v3/provisioning_session"
@@ -83,6 +104,7 @@ async def provisioning_session(request):
                             text = json.dumps(payload)
                     except ValueError:
                         pass
+                    print(f"[v3 {sid}] client -> {describe(text)}", flush=True)
                     await upstream.send_str(text)
                 elif msg.type == WSMsgType.BINARY:
                     await upstream.send_bytes(msg.data)
@@ -93,6 +115,7 @@ async def provisioning_session(request):
         async def upstream_to_client():
             async for msg in upstream:
                 if msg.type == WSMsgType.TEXT:
+                    print(f"[v3 {sid}] server -> {describe(msg.data)}", flush=True)
                     await client.send_str(msg.data)
                 elif msg.type == WSMsgType.BINARY:
                     await client.send_bytes(msg.data)
@@ -100,16 +123,23 @@ async def provisioning_session(request):
                     break
             await client.close()
 
-        await asyncio.gather(client_to_upstream(), upstream_to_client(), return_exceptions=True)
+        results = await asyncio.gather(client_to_upstream(), upstream_to_client(), return_exceptions=True)
+    for r in results:
+        if isinstance(r, Exception):
+            print(f"[v3 {sid}] relay error: {r!r}", flush=True)
+    print(f"[v3 {sid}] closed", flush=True)
     return client
 
 
 async def passthrough(request):
     body = await request.read()
+    print(f"[http] {request.method} {request.path_qs} ({len(body)} bytes)", flush=True)
     headers = {k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")}
     async with request.app["session"].request(request.method, UPSTREAM + request.path, params=request.query,
                                               data=body, headers=headers) as r:
         data = await r.read()
+        if r.status != 200 or b"Error" in data[:200]:
+            print(f"[http] {request.path} -> {r.status} {data[:300]!r}", flush=True)
         return web.Response(status=r.status, body=data, content_type=r.content_type, headers=COMMON)
 
 

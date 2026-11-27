@@ -153,9 +153,7 @@ int main(string[] args) {
 		log.info("Machine requires provisioning... ");
 
 		try {
-			ProvisioningSession provisioningSession = new ProvisioningSession(v1Adi, v1Device);
-			provisioningSession.provision(dsId);
-			log.info("Provisioning done!");
+			provisionV1Machine();
 		} catch (Throwable t) {
 			log.errorF!"Startup provisioning failed: %s"(t.toString());
 		}
@@ -200,9 +198,7 @@ class AnisetteService {
 
 		if (!v1Adi.isMachineProvisioned(dsId)) {
 			try {
-				ProvisioningSession provisioningSession = new ProvisioningSession(v1Adi, v1Device);
-				provisioningSession.provision(dsId);
-				log.info("Provisioning done!");
+				provisionV1Machine();
 			} catch (Throwable t) {
 				log.errorF!"v1 provisioning failed: %s"(t.toString());
 				res.statusCode = 503;
@@ -220,7 +216,7 @@ class AnisetteService {
 			"X-Apple-I-Client-Time": time.toISOExtString.split('.')[0] ~ "Z",
 			"X-Apple-I-MD":  Base64.encode(otp.oneTimePassword),
 			"X-Apple-I-MD-M": Base64.encode(otp.machineIdentifier),
-			"X-Apple-I-MD-RINFO": to!string(17106176),
+			"X-Apple-I-MD-RINFO": v1RoutingInfo,
 			"X-Apple-I-MD-LU": v1Device.localUserUUID,
 			"X-Apple-I-SRL-NO": "0",
 			"X-MMe-Client-Info": v1Device.serverFriendlyDescription,
@@ -449,6 +445,96 @@ class AnisetteService {
 		log.infoF!"[>> %s] Okay all right here is your provisioning data."(requestUUID);
 		socket.send(response.toString(JSONOptions.doNotEscapeSlashes));
 	}
+}
+
+enum appleRootCAPath = "/opt/apple-root-ca.pem";
+enum gsaUserAgent = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0";
+enum gsaStartUrl = "https://gsa.apple.com/grandslam/MidService/startMachineProvisioning";
+enum gsaFinishUrl = "https://gsa.apple.com/grandslam/MidService/finalizeMachineProvisioning";
+__gshared string v1RoutingInfo = "17106176";
+
+/// Returns the text of the first `<key>key</key><string|integer|data>VALUE</...>` pair, or null.
+string plistValue(const(char)[] body_, string key) {
+	import std.regex;
+	auto m = matchFirst(body_, regex(`<key>` ~ key ~ `</key>\s*<(?:string|integer|data)>([^<]*)</`));
+	return m.empty ? null : m[1].idup;
+}
+
+/// POSTs a GrandSlam plist request (Header + Request dict) and returns the response body.
+const(char)[] gsaPost(string url, const(char)[] requestInner) {
+	import std.datetime.systime : Clock;
+	import std.datetime.timezone : UTC;
+	import std.exception : enforce;
+	auto log = getLogger();
+
+	auto now = Clock.currTime(UTC());
+	now.fracSecs = Duration.zero;
+
+	const(char)[] body_ = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>Header</key>
+<dict/>
+<key>Request</key>
+<dict>` ~ requestInner ~ `</dict>
+</dict>
+</plist>
+`;
+
+	auto http = HTTP(url);
+	http.caInfo = appleRootCAPath;
+	http.method = HTTP.Method.post;
+	http.setUserAgent(gsaUserAgent);
+	http.addRequestHeader("Accept", "*/*");
+	http.addRequestHeader("X-Mme-Client-Info", v1Device.serverFriendlyDescription);
+	http.addRequestHeader("X-Mme-Device-Id", v1Device.uniqueDeviceIdentifier);
+	http.addRequestHeader("X-Apple-I-MD-LU", v1Device.localUserUUID);
+	http.addRequestHeader("X-Apple-I-Client-Time", now.toISOExtString());
+	http.addRequestHeader("X-Apple-I-TimeZone", "UTC");
+	http.addRequestHeader("X-Apple-Locale", "en_US");
+	http.addRequestHeader("X-Apple-I-SRL-NO", "0");
+	http.setPostData(body_, "text/x-xml-plist");
+
+	char[] content;
+	http.onReceive = (ubyte[] data) { content ~= cast(char[]) data; return data.length; };
+	http.perform();
+
+	auto code = http.statusLine.code;
+	if (code != 200) {
+		log.errorF!"GrandSlam %s answered HTTP %d: %s"(url, code, content);
+	}
+	enforce(code == 200, format!"GrandSlam answered HTTP %d"(code));
+	return content;
+}
+
+/// Provisions the anisette-v1 machine directly against GrandSlam.
+/// Unlike Provision's ProvisioningSession, this tolerates Apple no longer
+/// sending X-Apple-I-MD-RINFO in the finalize response.
+void provisionV1Machine() {
+	import std.exception : enforce;
+	auto log = getLogger();
+
+	auto startBody = gsaPost(gsaStartUrl, "");
+	string spim = plistValue(startBody, "spim");
+	if (spim is null) log.errorF!"startMachineProvisioning response without spim: %s"(startBody);
+	enforce(spim !is null, "GrandSlam did not return spim");
+
+	auto cpimAndCo = v1Adi.startProvisioning(dsId, Base64.decode(spim));
+	scope(failure) v1Adi.destroyProvisioning(cpimAndCo.session);
+
+	auto finishBody = gsaPost(gsaFinishUrl,
+		"<key>cpim</key><string>" ~ Base64.encode(cpimAndCo.clientProvisioningIntermediateMetadata) ~ "</string>");
+	string ptm = plistValue(finishBody, "ptm");
+	string tk = plistValue(finishBody, "tk");
+	if (ptm is null || tk is null) log.errorF!"finalizeMachineProvisioning response without ptm/tk: %s"(finishBody);
+	enforce(ptm !is null && tk !is null, "GrandSlam did not return ptm/tk");
+
+	v1Adi.endProvisioning(cpimAndCo.session, Base64.decode(ptm), Base64.decode(tk));
+
+	string rinfo = plistValue(finishBody, "X-Apple-I-MD-RINFO");
+	if (rinfo !is null && rinfo.length) v1RoutingInfo = rinfo;
+	log.infoF!"Provisioning done! (RINFO %s, from Apple: %s)"(v1RoutingInfo, rinfo !is null);
 }
 
 private ADI makeGarbageCollectedADI(string libraryPath) {

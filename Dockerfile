@@ -19,6 +19,8 @@ RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates
 # Copy build artefacts to run
 WORKDIR /opt/
 COPY --from=builder /opt/anisette-v3-server /opt/anisette-v3-server
+# Apple Root CA (SHA-256 B0B1730E...1001F024): GrandSlam's chain is not in the system store
+COPY apple-root-ca.pem /opt/apple-root-ca.pem
 
 # Create default provisioning folder
 RUN mkdir -p /opt/anisette-v3/provisioning

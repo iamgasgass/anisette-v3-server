@@ -1,0 +1,111 @@
+"""Front proxy for anisette-server-rs (macOS ADI backend).
+
+* Advertises the "Mac OS X" client identity that GrandSlam still accepts
+  for sign-in (it rejects "macOS;" client info since 2026-11-20).
+* Adds the X-Apple-I-MD-RINFO field to the V3 finish-provisioning message,
+  which the macOS backend requires but standard V3 clients (SideStore,
+  AltServer, omnisette) do not send.
+* Passes every other request through unchanged.
+"""
+import asyncio
+import json
+import os
+
+import aiohttp
+from aiohttp import WSMsgType, web
+
+UPSTREAM = os.environ.get("ANISETTE_UPSTREAM", "http://127.0.0.1:7000")
+CLIENT_INFO = os.environ.get(
+    "ANISETTE_CLIENT_INFO",
+    "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+)
+USER_AGENT = os.environ.get("ANISETTE_USER_AGENT", "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0")
+RINFO = os.environ.get("ANISETTE_RINFO", "50660608")
+COMMON = {"Cache-Control": "no-store", "Implementation-Version": "anisette-server-rs 0.2.1 (macos, Mac OS X front)"}
+
+
+def reply(data, status=200):
+    return web.Response(status=status, text=json.dumps(data, separators=(",", ":")),
+                        content_type="application/json", headers=COMMON)
+
+
+async def v1(request):
+    async with request.app["session"].get(UPSTREAM + "/", params=request.query) as r:
+        body = await r.read()
+        if r.status != 200:
+            return web.Response(status=r.status, body=body, content_type=r.content_type, headers=COMMON)
+    data = json.loads(body)
+    data.pop("User-Agent", None)
+    data["X-MMe-Client-Info"] = CLIENT_INFO
+    return reply(dict(sorted(data.items())))
+
+
+async def client_info(request):
+    return reply({"client_info": CLIENT_INFO, "user_agent": USER_AGENT})
+
+
+async def provisioning_session(request):
+    client = web.WebSocketResponse(max_msg_size=8 << 20)
+    await client.prepare(request)
+    url = UPSTREAM.replace("http", "ws", 1) + "/v3/provisioning_session"
+    async with request.app["session"].ws_connect(url, params=request.query, max_msg_size=8 << 20) as upstream:
+
+        async def client_to_upstream():
+            async for msg in client:
+                if msg.type == WSMsgType.TEXT:
+                    text = msg.data
+                    try:
+                        payload = json.loads(text)
+                        if "ptm" in payload and "tk" in payload and "X-Apple-I-MD-RINFO" not in payload:
+                            payload["X-Apple-I-MD-RINFO"] = RINFO
+                            text = json.dumps(payload)
+                    except ValueError:
+                        pass
+                    await upstream.send_str(text)
+                elif msg.type == WSMsgType.BINARY:
+                    await upstream.send_bytes(msg.data)
+                else:
+                    break
+            await upstream.close()
+
+        async def upstream_to_client():
+            async for msg in upstream:
+                if msg.type == WSMsgType.TEXT:
+                    await client.send_str(msg.data)
+                elif msg.type == WSMsgType.BINARY:
+                    await client.send_bytes(msg.data)
+                else:
+                    break
+            await client.close()
+
+        await asyncio.gather(client_to_upstream(), upstream_to_client(), return_exceptions=True)
+    return client
+
+
+async def passthrough(request):
+    body = await request.read()
+    headers = {k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")}
+    async with request.app["session"].request(request.method, UPSTREAM + request.path, params=request.query,
+                                              data=body, headers=headers) as r:
+        data = await r.read()
+        return web.Response(status=r.status, body=data, content_type=r.content_type, headers=COMMON)
+
+
+async def on_startup(app):
+    app["session"] = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120))
+
+
+async def on_cleanup(app):
+    await app["session"].close()
+
+
+app = web.Application(client_max_size=8 << 20)
+app.on_startup.append(on_startup)
+app.on_cleanup.append(on_cleanup)
+app.router.add_get("/", v1)
+app.router.add_get("/v3/client_info", client_info)
+app.router.add_get("/v3/provisioning_session", provisioning_session)
+app.router.add_route("*", "/{tail:.*}", passthrough)
+
+if __name__ == "__main__":
+    web.run_app(app, host="0.0.0.0", port=int(os.environ.get("PORT", "6969")), access_log=None)

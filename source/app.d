@@ -568,11 +568,13 @@ void provisionV1MachineWith(string ci, string ua) {
 	if (spim is null) log.errorF!"startMachineProvisioning response without spim: %s"(startBody);
 	enforce(spim !is null, "GrandSlam did not return spim");
 
+	string ptxid = plistValue(startBody, "ptxid");
 	auto cpimAndCo = v1Adi.startProvisioning(dsId, Base64.decode(spim));
 	scope(failure) v1Adi.destroyProvisioning(cpimAndCo.session);
 
 	auto finishBody = gsaPost(finishUrl,
-		"<key>cpim</key><string>" ~ Base64.encode(cpimAndCo.clientProvisioningIntermediateMetadata) ~ "</string>", ci, ua);
+		"<key>cpim</key><string>" ~ Base64.encode(cpimAndCo.clientProvisioningIntermediateMetadata) ~ "</string>"
+		~ (ptxid is null ? "" : "<key>ptxid</key><string>" ~ ptxid ~ "</string>"), ci, ua);
 	string ptm = plistValue(finishBody, "ptm");
 	string tk = plistValue(finishBody, "tk");
 	if (ptm is null || tk is null) log.errorF!"finalizeMachineProvisioning response without ptm/tk: %s"(finishBody);

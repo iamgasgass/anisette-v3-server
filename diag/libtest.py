@@ -12,15 +12,18 @@ try:
     rows = requests.get(CDX, params={"url": URL, "output": "json", "fl": "timestamp,digest,length,statuscode", "collapse": "digest"}, timeout=60).json()[1:]
 except Exception as e:
     log("cdx failed", e); sys.exit()
-rows = [r for r in rows if r[3] == "200"]
+rows = [r for r in rows if r[3] == "200" and r[0] < "20260101"]
 log("snapshots", [(r[0], r[2]) for r in rows])
 port = 7100
 for ts, digest, length, _ in reversed(rows):  # newest first
     port += 1
     d = f"/tmp/apk_{ts}"
     try:
-        apk = requests.get(f"https://web.archive.org/web/{ts}id_/https://{URL}", timeout=300).content
-        z = zipfile.ZipFile(io.BytesIO(apk)); del apk
+        log(ts, "downloading")
+        with requests.get(f"https://web.archive.org/web/{ts}id_/https://{URL}", timeout=300, stream=True) as resp:
+            with open("/tmp/apk.zip", "wb") as f:
+                for chunk in resp.iter_content(1 << 20): f.write(chunk)
+        z = zipfile.ZipFile("/tmp/apk.zip")
         os.makedirs(d + "/lib", exist_ok=True)
         for l in LIBS:
             open(f"{d}/lib/{l}", "wb").write(z.read(f"lib/x86_64/{l}"))

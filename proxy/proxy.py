@@ -25,6 +25,8 @@ USER_AGENT = os.environ.get("ANISETTE_USER_AGENT", "akd/1.0 CFNetwork/811.5.4 Da
 # learned from the upstream V1 response and used instead when available.
 RINFO = os.environ.get("ANISETTE_RINFO", "67437824")
 learned_rinfo = None
+# RINFO returned to clients by /v3/get_headers (ani.jkcoxson.com returns 17106176).
+HEADERS_RINFO = os.environ.get("ANISETTE_HEADERS_RINFO", "17106176")
 COMMON = {"Cache-Control": "no-store", "Implementation-Version": "anisette-server-rs 0.2.1 (macos, Mac OS X front)"}
 
 
@@ -131,6 +133,24 @@ async def provisioning_session(request):
     return client
 
 
+async def get_headers(request):
+    body = await request.read()
+    async with request.app["session"].post(UPSTREAM + "/v3/get_headers", params=request.query, data=body,
+                                           headers={"Content-Type": "application/json"}) as r:
+        data = await r.read()
+    try:
+        payload = json.loads(data)
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict) and payload.get("result") == "Headers":
+        if HEADERS_RINFO:
+            payload["X-Apple-I-MD-RINFO"] = HEADERS_RINFO
+        print(f"[http] get_headers OK (RINFO {payload.get('X-Apple-I-MD-RINFO')})", flush=True)
+        return reply(payload, status=r.status)
+    print(f"[http] get_headers -> {r.status} {data[:300]!r}", flush=True)
+    return web.Response(status=r.status, body=data, content_type="application/json", headers=COMMON)
+
+
 async def passthrough(request):
     body = await request.read()
     print(f"[http] {request.method} {request.path_qs} ({len(body)} bytes)", flush=True)
@@ -165,6 +185,7 @@ app.on_cleanup.append(on_cleanup)
 app.router.add_get("/", v1)
 app.router.add_get("/v3/client_info", client_info)
 app.router.add_get("/v3/provisioning_session", provisioning_session)
+app.router.add_post("/v3/get_headers", get_headers)
 app.router.add_route("*", "/{tail:.*}", passthrough)
 
 if __name__ == "__main__":

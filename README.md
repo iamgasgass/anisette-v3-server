@@ -189,6 +189,7 @@ Every setting is optional and is read from environment variables.
 | `EndProvisioningError … end provisioning failed` | An emulator call ran out of its 5-second budget. Retry. Concurrent requests are serialized to make this rare. |
 | `-22410 This action could not be completed` at sign-in | The client is using a client info GrandSlam refuses. Turn off client info and user agent overrides in the client and sign in again. |
 | `Bad server response` / `unexpected response format` from Developer Services | Headers that don't match the expected identity or RINFO. Use the defaults above, sign out, and sign in again. |
+| `Failed to get anisette headers … state restoration or OTP generation failed` | The client sent an `adi_pb` made by another server. The server now answers `not provisioned for this server (-45061); reprovision required`, like ani.jkcoxson.com, and clients re-provision automatically. |
 | `-29003 possible environment mismatch` | The client is talking to an Android-based Anisette server. Point it at this server. |
 
 The logs (on Render: *Logs*) show every V3 session with the field names

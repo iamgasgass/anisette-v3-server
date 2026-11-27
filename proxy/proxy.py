@@ -178,6 +178,15 @@ async def get_headers(request):
             payload["X-Apple-I-MD-RINFO"] = HEADERS_RINFO
         print(f"[http] get_headers OK (RINFO {payload.get('X-Apple-I-MD-RINFO')})", flush=True)
         return reply(payload)
+    if isinstance(payload, dict) and payload.get("result") == "GetHeadersError":
+        # The stored adi_pb cannot be used here (made by another server, or by an
+        # older state). Answer like ani.jkcoxson.com: clients such as isideload and
+        # SideStore look for -45061 (ADI "not provisioned") and re-provision.
+        message = str(payload.get("message", ""))
+        if "-45061" not in message:
+            payload["message"] = f"not provisioned for this server (-45061); reprovision required: {message}"
+        print(f"[http] get_headers -> reprovision required ({message})", flush=True)
+        return reply({"message": payload["message"], "result": "GetHeadersError"})
     print(f"[http] get_headers -> {r.status} {data[:300]!r}", flush=True)
     resp = web.Response(status=r.status, body=data, headers=COMMON)
     resp.headers["Content-Type"] = "application/json"

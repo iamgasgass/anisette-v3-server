@@ -494,7 +494,11 @@ const(char)[] gsaPost(string url, const(char)[] requestInner) {
 	http.addRequestHeader("X-Apple-I-TimeZone", "UTC");
 	http.addRequestHeader("X-Apple-Locale", "en_US");
 	http.addRequestHeader("X-Apple-I-SRL-NO", "0");
-	http.setPostData(body_, "text/x-xml-plist");
+	if (requestInner is null) {
+		http.method = HTTP.Method.get;
+	} else {
+		http.setPostData(body_, "text/x-xml-plist");
+	}
 
 	char[] content;
 	string respHeaders;
@@ -503,7 +507,7 @@ const(char)[] gsaPost(string url, const(char)[] requestInner) {
 	http.perform();
 
 	auto code = http.statusLine.code;
-	log.infoF!"GrandSlam %s -> HTTP %d, %d bytes, headers: %s body: %s"(url, code, content.length, respHeaders, content.length > 1500 ? content[0..1500] : content);
+	log.infoF!"GrandSlam %s -> HTTP %d, %d bytes, headers: %s body: %s"(url, code, content.length, respHeaders, content.replace("\n", " ").replace("\t", ""));
 	if (code != 200) {
 		log.errorF!"GrandSlam %s answered HTTP %d: %s"(url, code, content);
 	}
@@ -518,7 +522,17 @@ void provisionV1Machine() {
 	import std.exception : enforce;
 	auto log = getLogger();
 
-	auto startBody = gsaPost(gsaStartUrl, "");
+	string startUrl = gsaStartUrl, finishUrl = gsaFinishUrl;
+	try {
+		auto bag = gsaPost("https://gsa.apple.com/grandslam/GsService2/lookup", null);
+		if (auto u = plistValue(bag, "midStartProvisioning")) startUrl = u;
+		if (auto u = plistValue(bag, "midFinishProvisioning")) finishUrl = u;
+	} catch (Exception e) {
+		log.errorF!"lookup failed, using default URLs: %s"(e.msg);
+	}
+	log.infoF!"Provisioning URLs: %s %s"(startUrl, finishUrl);
+
+	auto startBody = gsaPost(startUrl, "");
 	string spim = plistValue(startBody, "spim");
 	if (spim is null) log.errorF!"startMachineProvisioning response without spim: %s"(startBody);
 	enforce(spim !is null, "GrandSlam did not return spim");
@@ -526,7 +540,7 @@ void provisionV1Machine() {
 	auto cpimAndCo = v1Adi.startProvisioning(dsId, Base64.decode(spim));
 	scope(failure) v1Adi.destroyProvisioning(cpimAndCo.session);
 
-	auto finishBody = gsaPost(gsaFinishUrl,
+	auto finishBody = gsaPost(finishUrl,
 		"<key>cpim</key><string>" ~ Base64.encode(cpimAndCo.clientProvisioningIntermediateMetadata) ~ "</string>");
 	string ptm = plistValue(finishBody, "ptm");
 	string tk = plistValue(finishBody, "tk");

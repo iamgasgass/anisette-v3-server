@@ -36,7 +36,7 @@ __gshared string libraryPath;
 __gshared string provisioningPath;
 
 enum brandingCode = format!"anisette-v3-server v%s"(provisionVersion);
-enum clientInfo = "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+__gshared string clientInfo = "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
 enum dsId = -2;
 
 __gshared ADI v1Adi;
@@ -238,7 +238,7 @@ class AnisetteService {
 		log.info("[<<] anisette-v3 /v3/client_info");
 		JSONValue responseJson = [
 			"client_info": clientInfo,
-			"user_agent": "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"
+			"user_agent": gsaUserAgent
 		];
 
 		res.headers["Implementation-Version"] = brandingCode;
@@ -449,7 +449,15 @@ class AnisetteService {
 }
 
 enum appleRootCAPath = "/opt/apple-root-ca.pem";
-enum gsaUserAgent = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0";
+__gshared string gsaUserAgent = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0";
+
+struct ClientProfile { string name; string clientInfo; string userAgent; }
+immutable ClientProfile[] clientProfiles = [
+	ClientProfile("macos-10.12.6", "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>", "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0"),
+	ClientProfile("macos-13.1", "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>", "akd/1.0 CFNetwork/808.1.4"),
+	ClientProfile("windows-icloud", "<PC> <Windows;6.2(0,0);9200> <com.apple.AuthKit.Win/1.0 (com.apple.iCloud/7.21)>", "iCloud/7.21 (Windows; 6.2.9200; x86_64)"),
+	ClientProfile("android-music", "<Android SDK built for x86_64> <Android;12;SE1A.211212.001.B1> <com.apple.AuthKit/1 (com.apple.android.music/5.1.0)>", "akd/1.0 CFNetwork/808.1.4"),
+];
 enum gsaStartUrl = "https://gsa.apple.com/grandslam/MidService/startMachineProvisioning";
 enum gsaFinishUrl = "https://gsa.apple.com/grandslam/MidService/finalizeMachineProvisioning";
 __gshared string v1RoutingInfo = "33883392";
@@ -462,7 +470,9 @@ string plistValue(const(char)[] body_, string key) {
 }
 
 /// POSTs a GrandSlam plist request (Header + Request dict) and returns the response body.
-const(char)[] gsaPost(string url, const(char)[] requestInner) {
+const(char)[] gsaPost(string url, const(char)[] requestInner, string ci = null, string userAgent = null) {
+	if (ci is null) ci = clientInfo;
+	if (userAgent is null) userAgent = gsaUserAgent;
 	import std.datetime.systime : Clock;
 	import std.datetime.timezone : UTC;
 	import std.exception : enforce;
@@ -486,9 +496,9 @@ const(char)[] gsaPost(string url, const(char)[] requestInner) {
 	auto http = HTTP(url);
 	http.caInfo = appleRootCAPath;
 	http.method = HTTP.Method.post;
-	http.setUserAgent(gsaUserAgent);
+	http.setUserAgent(userAgent);
 	http.addRequestHeader("Accept", "*/*");
-	http.addRequestHeader("X-Mme-Client-Info", v1Device.serverFriendlyDescription);
+	http.addRequestHeader("X-Mme-Client-Info", ci);
 	http.addRequestHeader("X-Mme-Device-Id", v1Device.uniqueDeviceIdentifier);
 	http.addRequestHeader("X-Apple-I-MD-LU", v1Device.localUserUUID);
 	http.addRequestHeader("X-Apple-I-Client-Time", now.toISOExtString());
@@ -512,7 +522,7 @@ const(char)[] gsaPost(string url, const(char)[] requestInner) {
 	if (code != 200) {
 		log.errorF!"GrandSlam %s answered HTTP %d: %s"(url, code, content);
 	}
-	enforce(code == 200, format!"GrandSlam answered HTTP %d"(code));
+	enforce(code == 200, format!"GrandSlam answered HTTP %d (ec %s: %s)"(code, plistValue(content, "ec"), plistValue(content, "em")));
 	return content;
 }
 
@@ -522,10 +532,30 @@ const(char)[] gsaPost(string url, const(char)[] requestInner) {
 void provisionV1Machine() {
 	import std.exception : enforce;
 	auto log = getLogger();
+	string[] errors;
+	foreach (profile; clientProfiles) {
+		try {
+			provisionV1MachineWith(profile.clientInfo, profile.userAgent);
+			clientInfo = profile.clientInfo;
+			gsaUserAgent = profile.userAgent;
+			v1Device.serverFriendlyDescription = profile.clientInfo;
+			log.infoF!"Client profile %s accepted by GrandSlam."(profile.name);
+			return;
+		} catch (Exception e) {
+			log.errorF!"Client profile %s rejected: %s"(profile.name, e.msg);
+			errors ~= profile.name ~ ": " ~ e.msg;
+		}
+	}
+	enforce(false, format!"All client profiles rejected: %s"(errors));
+}
+
+void provisionV1MachineWith(string ci, string ua) {
+	import std.exception : enforce;
+	auto log = getLogger();
 
 	string startUrl = gsaStartUrl, finishUrl = gsaFinishUrl;
 	try {
-		auto bag = gsaPost("https://gsa.apple.com/grandslam/GsService2/lookup", null);
+		auto bag = gsaPost("https://gsa.apple.com/grandslam/GsService2/lookup", null, ci, ua);
 		if (auto u = plistValue(bag, "midStartProvisioning")) startUrl = u;
 		if (auto u = plistValue(bag, "midFinishProvisioning")) finishUrl = u;
 	} catch (Exception e) {
@@ -533,7 +563,7 @@ void provisionV1Machine() {
 	}
 	log.infoF!"Provisioning URLs: %s %s"(startUrl, finishUrl);
 
-	auto startBody = gsaPost(startUrl, "");
+	auto startBody = gsaPost(startUrl, "", ci, ua);
 	string spim = plistValue(startBody, "spim");
 	if (spim is null) log.errorF!"startMachineProvisioning response without spim: %s"(startBody);
 	enforce(spim !is null, "GrandSlam did not return spim");
@@ -542,7 +572,7 @@ void provisionV1Machine() {
 	scope(failure) v1Adi.destroyProvisioning(cpimAndCo.session);
 
 	auto finishBody = gsaPost(finishUrl,
-		"<key>cpim</key><string>" ~ Base64.encode(cpimAndCo.clientProvisioningIntermediateMetadata) ~ "</string>");
+		"<key>cpim</key><string>" ~ Base64.encode(cpimAndCo.clientProvisioningIntermediateMetadata) ~ "</string>", ci, ua);
 	string ptm = plistValue(finishBody, "ptm");
 	string tk = plistValue(finishBody, "tk");
 	if (ptm is null || tk is null) log.errorF!"finalizeMachineProvisioning response without ptm/tk: %s"(finishBody);

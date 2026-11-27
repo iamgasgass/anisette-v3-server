@@ -1,3 +1,34 @@
+## This fork: macOS ADI on Render (since November 2026)
+
+Apple's GrandSlam now rejects provisioning data made with the Android
+Apple Music ADI libraries that anisette-v3-server uses
+(`finishMachineProvisioning` answers `-29003 "possible environment
+mismatch"`, for every library version back to 2021), and it rejects
+sign-ins whose client info says `macOS;`.
+
+So this branch (`claude/macos-adi-backend`) does not build the D server.
+The `Dockerfile` instead runs:
+
+* [anisette-server-rs](https://github.com/fdkevin0/anisette-server-rs) with
+  its **macOS** backend (Apple's macOS 26.7.1 `adid`, bundled and SHA-256
+  verified in the image, run under emulation) on `127.0.0.1:7000`;
+* `proxy/proxy.py` on `$PORT` (6969), which advertises the
+  `<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>`
+  identity (user agent `akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0`), adds
+  the `X-Apple-I-MD-RINFO` field that standard V3 clients (SideStore,
+  AltServer) do not send, and passes everything else through.
+
+Endpoints: `GET /` (V1), `GET /v3/client_info`, WebSocket
+`/v3/provisioning_session`, `POST /v3/get_headers`.
+
+Environment variables: `PORT` (6969), `ANISETTE_CLIENT_INFO`,
+`ANISETTE_USER_AGENT`, `ANISETTE_RINFO` (fallback only), `SELFTEST=1` to
+run a full V3 provisioning test against Apple at startup.
+
+On Render's free plan the service sleeps after 15 minutes without traffic;
+the first request after that takes about a minute, and `/` answers 503
+until the ADI server has provisioned.
+
 # anisette-v3-server
 
 A supposedly lighter alternative to [omnisette-server](https://github.com/SideStore/omnisette-server)

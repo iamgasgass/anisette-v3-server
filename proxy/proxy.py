@@ -20,7 +20,10 @@ CLIENT_INFO = os.environ.get(
     "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
 )
 USER_AGENT = os.environ.get("ANISETTE_USER_AGENT", "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0")
-RINFO = os.environ.get("ANISETTE_RINFO", "50660608")
+# Fallback only: the RINFO GrandSlam gave the server's own macOS machine is
+# learned from the upstream V1 response and used instead when available.
+RINFO = os.environ.get("ANISETTE_RINFO", "67437824")
+learned_rinfo = None
 COMMON = {"Cache-Control": "no-store", "Implementation-Version": "anisette-server-rs 0.2.1 (macos, Mac OS X front)"}
 
 
@@ -29,12 +32,31 @@ def reply(data, status=200):
                         content_type="application/json", headers=COMMON)
 
 
+def remember_rinfo(data):
+    global learned_rinfo
+    value = str(data.get("X-Apple-I-MD-RINFO", ""))
+    if value.isdigit() and int(value) > 0:
+        learned_rinfo = value
+
+
+async def current_rinfo(session):
+    if learned_rinfo is None:
+        try:
+            async with session.get(UPSTREAM + "/") as r:
+                if r.status == 200:
+                    remember_rinfo(json.loads(await r.read()))
+        except (aiohttp.ClientError, ValueError):
+            pass
+    return learned_rinfo or RINFO
+
+
 async def v1(request):
     async with request.app["session"].get(UPSTREAM + "/", params=request.query) as r:
         body = await r.read()
         if r.status != 200:
             return web.Response(status=r.status, body=body, content_type=r.content_type, headers=COMMON)
     data = json.loads(body)
+    remember_rinfo(data)
     data.pop("User-Agent", None)
     data["X-MMe-Client-Info"] = CLIENT_INFO
     return reply(dict(sorted(data.items())))
@@ -57,7 +79,7 @@ async def provisioning_session(request):
                     try:
                         payload = json.loads(text)
                         if "ptm" in payload and "tk" in payload and "X-Apple-I-MD-RINFO" not in payload:
-                            payload["X-Apple-I-MD-RINFO"] = RINFO
+                            payload["X-Apple-I-MD-RINFO"] = await current_rinfo(request.app["session"])
                             text = json.dumps(payload)
                     except ValueError:
                         pass

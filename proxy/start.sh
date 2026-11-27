@@ -16,8 +16,8 @@ until backend_up; do sleep 1; done
 echo "anisette-server is up, starting proxy on port ${PORT:-6969}"
 python3 /opt/proxy/proxy.py &
 PROXY=$!
-# One-shot self-test of the full V3 flow against Apple, through the proxy.
-( sleep 30; python3 /opt/proxy/selftest.py "127.0.0.1:${PORT:-6969}" http 2>&1 | sed 's/^/SELFTEST /' ) &
+# Optional one-shot self-test of the full V3 flow against Apple (SELFTEST=1).
+[ "${SELFTEST:-0}" = "1" ] && ( sleep 30; python3 /opt/proxy/selftest.py "127.0.0.1:${PORT:-6969}" http 2>&1 | sed 's/^/SELFTEST /' ) &
 wait "$PROXY"
 echo "proxy exited, stopping container"
 exit 1

@@ -156,7 +156,9 @@ int main(string[] args) {
 			ProvisioningSession provisioningSession = new ProvisioningSession(v1Adi, v1Device);
 			provisioningSession.provision(dsId);
 			log.info("Provisioning done!");
-		} catch (Exception) {}
+		} catch (Throwable t) {
+			log.errorF!"Startup provisioning failed: %s"(t.toString());
+		}
 	}
 
 	if (skipServerStartup) {
@@ -197,9 +199,16 @@ class AnisetteService {
 		auto time = Clock.currTime();
 
 		if (!v1Adi.isMachineProvisioned(dsId)) {
-			ProvisioningSession provisioningSession = new ProvisioningSession(v1Adi, v1Device);
-			provisioningSession.provision(dsId);
-			log.info("Provisioning done!");
+			try {
+				ProvisioningSession provisioningSession = new ProvisioningSession(v1Adi, v1Device);
+				provisioningSession.provision(dsId);
+				log.info("Provisioning done!");
+			} catch (Throwable t) {
+				log.errorF!"v1 provisioning failed: %s"(t.toString());
+				res.statusCode = 503;
+				res.writeBody(t.msg, "text/plain");
+				return;
+			}
 		}
 		
 		auto otp = v1Adi.requestOTP(dsId);

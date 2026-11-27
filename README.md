@@ -21,13 +21,26 @@ The `Dockerfile` instead runs:
 Endpoints: `GET /` (V1), `GET /v3/client_info`, WebSocket
 `/v3/provisioning_session`, `POST /v3/get_headers`.
 
-Environment variables: `PORT` (6969), `ANISETTE_CLIENT_INFO`,
-`ANISETTE_USER_AGENT`, `ANISETTE_RINFO` (fallback only), `SELFTEST=1` to
-run a full V3 provisioning test against Apple at startup.
+Responses match ani.jkcoxson.com field for field (V1 `X-Apple-I-MD-RINFO`
+33883392 and time zone GMT, V3 `get_headers` RINFO 17106176,
+`Content-Type: application/json`), except the machine-specific values
+(`X-Apple-I-MD`, `-M`, `-LU`, `X-Mme-Device-Id`).
 
-On Render's free plan the service sleeps after 15 minutes without traffic;
-the first request after that takes about a minute, and `/` answers 503
-until the ADI server has provisioned.
+Environment variables (all optional):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | 6969 | public port |
+| `ANISETTE_CLIENT_INFO` / `ANISETTE_USER_AGENT` | Mac OS X 10.12.6 identity | advertised identity |
+| `ANISETTE_V1_RINFO` / `ANISETTE_V1_TIMEZONE` | 33883392 / GMT | V1 overrides (empty = upstream value) |
+| `ANISETTE_HEADERS_RINFO` | 17106176 | RINFO in `/v3/get_headers` (empty = upstream value) |
+| `ANISETTE_RINFO` | 67437824 | RINFO injected into V3 provisioning if not learned from upstream |
+| `KEEPALIVE` / `KEEPALIVE_SECONDS` | 1 / 600 | ping `RENDER_EXTERNAL_URL` so the free instance does not sleep |
+| `SELFTEST` | 0 | 1 = full V3 provisioning test against Apple at startup |
+
+Emulated ADI calls have a fixed 5 s budget and the free instance has ~0.1
+CPU, so the proxy runs emulator work (V1, `get_headers`, provisioning
+steps) one request at a time.
 
 # anisette-v3-server
 

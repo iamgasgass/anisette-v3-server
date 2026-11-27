@@ -18,7 +18,8 @@ match [ani.jkcoxson.com](https://ani.jkcoxson.com) field for field.
 - [Using it](#using-it)
 - [API](#api)
 - [Compatibility with ani.jkcoxson.com](#compatibility-with-anijkcoxsoncom)
-- [Deploy your own](#deploy-your-own)
+- [Deploy on Render](#deploy-on-render)
+- [Run with Docker](#run-with-docker)
 - [Configuration](#configuration)
 - [Free plan limits](#free-plan-limits)
 - [Troubleshooting](#troubleshooting)
@@ -119,20 +120,68 @@ The last row identifies the machine registered with Apple. Rewriting those value
 would break Apple's consistency checks, so they are left as the ADI server
 generates them.
 
-## Deploy your own
+## Deploy on Render
 
-### Render (free)
+[Render](https://render.com) can host this server for free. Its free tier is
+enough for personal use. Render may ask for a card to verify your account, but
+the free instance costs nothing.
 
-1. Fork this repository.
-2. Click **Deploy to Render** at the top of this page, or create a *Web Service*
-   from your fork with runtime **Docker** and plan **Free**. `render.yaml`
-   describes the service.
-3. Set the environment variable `PORT=6969`. The blueprint already does this.
-4. Wait for the first deploy, then open `https://<your-service>.onrender.com/v3/client_info`.
+You need your own copy (fork) of this repository, because Render builds the
+server from it:
 
-Every push to `main` deploys automatically.
+1. Sign up on [GitHub](https://github.com/signup) if you don't have an account.
+2. Open [iamgasgass/anisette-v3-server](https://github.com/iamgasgass/anisette-v3-server).
+3. Click **Fork**, then **Create fork**.
+4. In your fork, open the green **Code** menu and copy the `.git` URL:
+   ```
+   https://github.com/[your-github-username]/anisette-v3-server.git
+   ```
+   - Keep it for the next steps.
 
-### Docker (any Linux host)
+Then create the service on Render:
+
+1. Sign up on [Render](https://dashboard.render.com/register).
+2. Click **New +** → **Web Service**.
+3. Open the **Public Git Repository** tab, paste the `.git` URL from above and
+   click **Connect**.
+4. Fill in the form:
+
+   | Field | Value |
+   |---|---|
+   | Name | any name, for example `my-anisette`. It becomes part of your URL. |
+   | Region | the one closest to you |
+   | Branch | `main` |
+   | Root Directory | leave blank |
+   | Language / Environment | `Docker` |
+   | Instance Type | `Free` |
+   | Environment Variables | `PORT` = `6969` |
+
+   Then click **Deploy Web Service**.
+5. Wait for the build to finish (a few minutes). The log ends like this:
+   ```
+   Listening on 127.0.0.1:7000; default backend=macos; override per request with ?backend=android|macos|windows
+   anisette-server is up, starting proxy on port 6969
+   ==> Your service is live 🎉
+   ```
+   *Before that you may see `execution budget exhausted` and
+   `anisette-server exited … restarting`. That's normal on the free instance:
+   the server retries until it has provisioned its machine. If the deploy
+   fails, or to update your server after syncing your fork, open **Manual
+   Deploy** → **Deploy latest commit**. A service created from a public Git
+   URL doesn't redeploy on its own when the fork changes.*
+6. Your server's address is the link at the top of the service page:
+   ```
+   https://[your-server-name].onrender.com
+   ```
+
+> [!TIP]
+> The **Deploy to Render** button at the top of this page creates the same
+> service from `render.yaml` in one click, without a fork. The fork route above
+> lets you choose when your server picks up changes.
+
+## Run with Docker
+
+On any Linux host (`linux/amd64` or `linux/arm64`):
 
 ```bash
 docker build -t anisette-macos .
@@ -140,9 +189,8 @@ docker run -d --restart unless-stopped --name anisette -p 6969:6969 anisette-mac
 curl -s http://localhost:6969/
 ```
 
-The image is built on `ghcr.io/fdkevin0/anisette-server-rs`, which is published
-for `linux/amd64` and `linux/arm64`. Put a TLS reverse proxy in front of it for
-public use.
+The image is built on `ghcr.io/fdkevin0/anisette-server-rs`. For public use,
+put a TLS reverse proxy in front of it.
 
 ## Configuration
 

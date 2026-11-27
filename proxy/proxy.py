@@ -91,6 +91,14 @@ async def passthrough(request):
         return web.Response(status=r.status, body=data, content_type=r.content_type, headers=COMMON)
 
 
+@web.middleware
+async def upstream_unavailable(request, handler):
+    try:
+        return await handler(request)
+    except aiohttp.ClientConnectionError:
+        return reply({"result": "Error", "message": "anisette backend is starting, retry in a few seconds"}, status=503)
+
+
 async def on_startup(app):
     app["session"] = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120))
 
@@ -99,7 +107,7 @@ async def on_cleanup(app):
     await app["session"].close()
 
 
-app = web.Application(client_max_size=8 << 20)
+app = web.Application(client_max_size=8 << 20, middlewares=[upstream_unavailable])
 app.on_startup.append(on_startup)
 app.on_cleanup.append(on_cleanup)
 app.router.add_get("/", v1)

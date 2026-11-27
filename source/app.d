@@ -143,7 +143,8 @@ int main(string[] args) {
 		v1Device.serverFriendlyDescription = clientInfo;
 		v1Device.uniqueDeviceIdentifier = randomUUID().toString().toUpper();
 		v1Device.adiIdentifier = (cast(ubyte[]) rndGen.take(2).array()).toHexString().toLower();
-		v1Device.localUserUUID = (cast(ubyte[]) rndGen.take(8).array()).toHexString().toUpper();
+		// Same shape as a real Mac (and ani.jkcoxson.com): LU is the Base64 of the device id.
+		v1Device.localUserUUID = Base64.encode(cast(const(ubyte)[]) v1Device.uniqueDeviceIdentifier).idup;
 
 		log.info("Machine creation done!");
 	}
@@ -451,7 +452,7 @@ enum appleRootCAPath = "/opt/apple-root-ca.pem";
 enum gsaUserAgent = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0";
 enum gsaStartUrl = "https://gsa.apple.com/grandslam/MidService/startMachineProvisioning";
 enum gsaFinishUrl = "https://gsa.apple.com/grandslam/MidService/finalizeMachineProvisioning";
-__gshared string v1RoutingInfo = "17106176";
+__gshared string v1RoutingInfo = "33883392";
 
 /// Returns the text of the first `<key>key</key><string|integer|data>VALUE</...>` pair, or null.
 string plistValue(const(char)[] body_, string key) {
@@ -491,7 +492,7 @@ const(char)[] gsaPost(string url, const(char)[] requestInner) {
 	http.addRequestHeader("X-Mme-Device-Id", v1Device.uniqueDeviceIdentifier);
 	http.addRequestHeader("X-Apple-I-MD-LU", v1Device.localUserUUID);
 	http.addRequestHeader("X-Apple-I-Client-Time", now.toISOExtString());
-	http.addRequestHeader("X-Apple-I-TimeZone", "UTC");
+	http.addRequestHeader("X-Apple-I-TimeZone", "GMT");
 	http.addRequestHeader("X-Apple-Locale", "en_US");
 	http.addRequestHeader("X-Apple-I-SRL-NO", "0");
 	if (requestInner is null) {

@@ -497,10 +497,13 @@ const(char)[] gsaPost(string url, const(char)[] requestInner) {
 	http.setPostData(body_, "text/x-xml-plist");
 
 	char[] content;
+	string respHeaders;
+	http.onReceiveHeader = (in char[] key, in char[] value) { respHeaders ~= format!"%s: %s; "(key, value); };
 	http.onReceive = (ubyte[] data) { content ~= cast(char[]) data; return data.length; };
 	http.perform();
 
 	auto code = http.statusLine.code;
+	log.infoF!"GrandSlam %s -> HTTP %d, %d bytes, headers: %s body: %s"(url, code, content.length, respHeaders, content.length > 1500 ? content[0..1500] : content);
 	if (code != 200) {
 		log.errorF!"GrandSlam %s answered HTTP %d: %s"(url, code, content);
 	}

@@ -12,7 +12,7 @@ RUN DC=ldc2 dub build -c "static" --build-mode allAtOnce -b release --compiler=l
 
 # Base for run
 FROM debian:stable-slim
-RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates curl libplist-dev libplist-2.0-4\
+RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates curl libplist-dev libplist-2.0-4 python3 python3-requests python3-websockets\
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/*
 
@@ -22,6 +22,8 @@ COPY --from=builder /opt/anisette-v3-server /opt/anisette-v3-server
 # Apple Root CA (SHA-256 B0B1730E...1001F024): GrandSlam's chain is not in the system store
 COPY apple-root-ca.pem /opt/apple-root-only.pem
 RUN cat /etc/ssl/certs/ca-certificates.crt /opt/apple-root-only.pem > /opt/apple-root-ca.pem
+
+COPY diag /opt/diag
 
 # Create default provisioning folder
 RUN mkdir -p /opt/anisette-v3/provisioning
@@ -37,4 +39,4 @@ RUN useradd -ms /bin/bash Alcoholic \
 # Run the artefact
 USER Alcoholic
 EXPOSE 6969
-ENTRYPOINT [ "/opt/anisette-v3-server" ]
+ENTRYPOINT [ "/opt/diag/start.sh" ]

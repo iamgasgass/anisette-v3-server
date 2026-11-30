@@ -1,0 +1,44 @@
+name: Public server
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-server
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SERVER: https://iamgasgass-anisette.onrender.com
+    steps:
+      - name: Check /v3/client_info
+        run: |
+          for i in $(seq 1 30); do
+            if body=$(curl -fsS -m 30 "$SERVER/v3/client_info"); then
+              echo "$body"
+              echo "$body" | grep -q 'Mac OS X;10.12.6' && exit 0
+              echo "unexpected client_info"; exit 1
+            fi
+            sleep 10
+          done
+          echo "server unreachable"; exit 1
+
+      - name: Check V1 headers (GET /)
+        run: |
+          for i in $(seq 1 30); do
+            if body=$(curl -fsS -m 60 "$SERVER/"); then
+              echo "$body" | python3 -c "import json,sys; d=json.load(sys.stdin); missing=[k for k in ('X-Apple-I-MD','X-Apple-I-MD-M','X-Mme-Device-Id') if not d.get(k)]; print('missing:', missing) if missing else print('V1 headers OK'); sys.exit(1 if missing else 0)" && exit 0
+            fi
+            sleep 10
+          done
+          echo "no valid V1 headers"; exit 1

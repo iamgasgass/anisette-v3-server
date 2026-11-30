@@ -5,10 +5,10 @@ clients) that **still works after Apple's November 2026 changes**. It runs Apple
 **macOS** ADI under emulation behind a small compatibility proxy, and its responses
 match [ani.jkcoxson.com](https://ani.jkcoxson.com) field for field.
 
-[![Build anisette](https://img.shields.io/github/actions/workflow/status/iamgasgass/anisette-v3-server/build.yml?style=flat&logo=github&logoColor=white&label=Build%20anisette)](https://github.com/iamgasgass/anisette-v3-server/actions/workflows/build.yml) [![Public server](https://img.shields.io/website?url=https%3A%2F%2Fiamgasgass-anisette.onrender.com%2Fv3%2Fclient_info&style=flat&logo=render&logoColor=white&label=Public%20server&up_message=online&down_message=offline)](https://iamgasgass-anisette.onrender.com/v3/client_info)
+[![Build anisette](https://github.com/iamgasgass/anisette-v3-server/actions/workflows/build.yml/badge.svg)](https://github.com/iamgasgass/anisette-v3-server/actions/workflows/build.yml) [![Public server](https://github.com/iamgasgass/anisette-v3-server/actions/workflows/public-server.yml/badge.svg)](https://github.com/iamgasgass/anisette-v3-server/actions/workflows/public-server.yml)
 [![Sponsor](https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86)](https://github.com/sponsors/Dadoum)
 
-[![Fork repository](https://img.shields.io/github/forks/iamgasgass/anisette-v3-server?style=flat&logo=github&logoColor=white&label=Fork%20repository)](https://github.com/iamgasgass/anisette-v3-server/fork)
+[![Fork repository](.github/badges/fork-repository.svg)](https://github.com/iamgasgass/anisette-v3-server/fork)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/iamgasgass/anisette-v3-server)
 
@@ -261,6 +261,8 @@ exchanged, never the data, and every `get_headers` result:
 | `Dockerfile` | Image based on `ghcr.io/fdkevin0/anisette-server-rs`, with Python and the proxy added |
 | `render.yaml` | Render blueprint for the free web service |
 | `.github/workflows/build.yml` | CI: builds the image, starts it and checks `/v3/client_info` (the **Build anisette** badge) |
+| `.github/workflows/public-server.yml` | Checks the public instance every 30 minutes (the **Public server** badge) |
+| `.github/badges/fork-repository.svg` | The **Fork repository** button, drawn in GitHub's badge style |
 | `proxy/proxy.py` | Compatibility proxy |
 | `proxy/start.sh` | Starts the ADI server, waits for it, then starts the proxy and the optional self-test |
 | `proxy/selftest.py` | End-to-end V3 provisioning test against Apple |

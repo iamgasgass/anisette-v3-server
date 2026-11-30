@@ -3,16 +3,14 @@ name: Public server
 on:
   schedule:
     - cron: '*/30 * * * *'
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: public-server
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -21,7 +19,12 @@ jobs:
     env:
       SERVER: https://iamgasgass-anisette.onrender.com
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Check /v3/client_info
+        id: client_info
+        continue-on-error: true
         run: |
           for i in $(seq 1 30); do
             if body=$(curl -fsS -m 30 "$SERVER/v3/client_info"); then
@@ -34,6 +37,8 @@ jobs:
           echo "server unreachable"; exit 1
 
       - name: Check V1 headers (GET /)
+        id: v1
+        continue-on-error: true
         run: |
           for i in $(seq 1 30); do
             if body=$(curl -fsS -m 60 "$SERVER/"); then
@@ -42,3 +47,24 @@ jobs:
             sleep 10
           done
           echo "no valid V1 headers"; exit 1
+
+      - name: Update the Public server badge
+        env:
+          ONLINE: ${{ steps.client_info.outcome == 'success' && steps.v1.outcome == 'success' }}
+        run: |
+          state=$([ "$ONLINE" = "true" ] && echo online || echo offline)
+          echo "Public server: $state"
+          cp ".github/badges/public-server-$state.svg" .github/badges/public-server.svg
+          if git diff --quiet -- .github/badges/public-server.svg; then
+            echo "badge unchanged"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/badges/public-server.svg
+            git commit -m "Public server: $state"
+            git push
+          fi
+
+      - name: Fail when the server is offline
+        if: steps.client_info.outcome != 'success' || steps.v1.outcome != 'success'
+        run: exit 1

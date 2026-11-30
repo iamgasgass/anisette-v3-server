@@ -1,0 +1,41 @@
+name: Build anisette
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build the Docker image
+        run: docker build -t anisette-macos .
+
+      - name: Start the server
+        run: docker run -d --name anisette -p 6969:6969 -e KEEPALIVE=0 anisette-macos
+
+      - name: Check /v3/client_info
+        run: |
+          for i in $(seq 1 60); do
+            if body=$(curl -fsS http://127.0.0.1:6969/v3/client_info 2>/dev/null); then
+              echo "$body"
+              echo "$body" | grep -q 'Mac OS X;10.12.6' && exit 0
+              echo "unexpected client_info"; exit 1
+            fi
+            sleep 2
+          done
+          echo "server did not start"; docker logs anisette; exit 1
+
+      - name: Server logs
+        if: always()
+        run: docker logs anisette || true
